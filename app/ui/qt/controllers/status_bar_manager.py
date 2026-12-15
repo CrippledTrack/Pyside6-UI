@@ -68,8 +68,8 @@ class StatusBarManager(QObject):
         self.notif_btn = QPushButton("🔔")
         self.notif_btn.setFlat(True)
         self.notif_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        #self.notif_btn.setAccessibleName("Notifications")
-        #self.notif_btn.setToolTip("Notifications")
+        self.notif_btn.setAccessibleName("Notifications")
+        self.notif_btn.setToolTip("Notifications")
         self._apply_notification_button_style(
             self.notification_service.get_unread_count()
         )

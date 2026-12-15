@@ -535,9 +535,12 @@ class MainWindow(QMainWindow):
         self, theme_name: str, new_ui_enabled: Optional[bool] = None
     ) -> bool:
         """Apply a theme once, persist, and refresh dependent chrome."""
+        persist = new_ui_enabled is None
         if self.settings_service and new_ui_enabled is None:
             new_ui_enabled = self.settings_service.get_new_ui_enabled()
-        if not self.theme_manager.apply_theme(theme_name, new_ui_enabled=new_ui_enabled):
+        if not self.theme_manager.apply_theme(
+            theme_name, new_ui_enabled=new_ui_enabled, persist=persist
+        ):
             return False
         self._refresh_theme_dependents(theme_name)
         return True
@@ -661,6 +664,7 @@ class MainWindow(QMainWindow):
             theme_manager=self.theme_manager,
             notification_service=self.container.get(INotificationService),
             parent_widget=self,
+            settings_service=self.settings_service,
         )
     
     def setup_shortcuts(self) -> None:
@@ -725,7 +729,11 @@ class MainWindow(QMainWindow):
         if loader is not None:
             loader.cancel()
             if loader.isRunning():
-                loader.wait(5000)
+                if not loader.wait(5000):
+                    logger.warning("Waiting for plugin discovery to finish before shutdown")
+                    # The event loop cannot service a deferred close after aboutToQuit.
+                    # Never destroy a running QThread or dispose its plugins mid-discovery.
+                    loader.wait()
         self.close()
 
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -847,7 +855,7 @@ class MainWindow(QMainWindow):
                     method(message)
             else:
                 self.toast_manager.show_toast(
-                    message, notification_type.value, duration or 3000
+                    message, notification_type.value, duration
                 )
 
     def on_notification_added(self, notification: Notification) -> None:

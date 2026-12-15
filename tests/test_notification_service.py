@@ -87,13 +87,23 @@ def test_format_notification_age_buckets() -> None:
     assert format_notification_age(now - timedelta(hours=1), now) == "1h ago"
     assert format_notification_age(now - timedelta(hours=23), now) == "23h ago"
     yesterday = now - timedelta(hours=24)
-    expected_yesterday = yesterday.strftime("%b %d").replace("  ", " ")
-    assert format_notification_age(yesterday, now) == expected_yesterday
+    assert format_notification_age(yesterday, now) == "Sep 18"
+    single_digit = datetime(2026, 9, 5, 8, 0, 0)
+    assert format_notification_age(single_digit, now) == "Sep 5"
     older = datetime(2025, 9, 1, 8, 0, 0)
-    expected_older = f"{older.strftime('%b %d').replace('  ', ' ')}, 2025"
-    assert format_notification_age(older, now) == expected_older
+    assert format_notification_age(older, now) == "Sep 1, 2025"
 
 
 def test_format_notification_age_future_is_just_now() -> None:
     now = datetime(2026, 9, 19, 12, 0, 0)
     assert format_notification_age(now + timedelta(minutes=5), now) == "just now"
+
+
+def test_equal_notification_does_not_remove_another_entry() -> None:
+    from dataclasses import replace
+
+    service = NotificationService()
+    service.add_notification("same", NotificationType.INFO)
+    original = service.get_notifications()[0]
+    service.remove_notification(replace(original))
+    assert service.get_notifications() == [original]

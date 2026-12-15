@@ -377,25 +377,25 @@ def resign_macos_bundle(app_bundle: Path) -> bool:
     modified" and macOS refusing to launch the app in some configurations. This
     only restores the ad-hoc signature; it is not notarization.
     """
-    try:
-        result = subprocess.run(
-            ["codesign", "--force", "--sign", "-", str(app_bundle)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except FileNotFoundError:
-        print("  Warning: codesign not found, bundle left unsigned", file=sys.stderr)
-        return False
-
-    if result.returncode != 0:
-        print(
-            f"  Warning: could not re-sign {app_bundle.name}: {result.stderr.strip()}",
-            file=sys.stderr,
-        )
-        return False
-
-    print(f"  Re-signed (ad-hoc): {app_bundle.name}")
+    for action, args in (
+        ("sign", ["--force", "--sign", "-"]),
+        ("verify", ["--verify", "--deep", "--strict"]),
+    ):
+        try:
+            result = subprocess.run(
+                ["codesign", *args, str(app_bundle)],
+                capture_output=True, text=True, check=False,
+            )
+        except OSError as exc:
+            print(f"  Error running codesign: {exc}", file=sys.stderr)
+            return False
+        if result.returncode:
+            print(
+                f"  Failed to {action} {app_bundle.name}: {result.stderr.strip()}",
+                file=sys.stderr,
+            )
+            return False
+    print(f"  Re-signed and verified (ad-hoc): {app_bundle.name}")
     return True
 
 
@@ -805,30 +805,28 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     print("-" * 60)
 
-    if result.returncode == 0:
-        print("\nBuild succeeded!")
-        dist_dir = opts.dist_dir or str(PROJECT_ROOT / "dist")
-        print(f"  Output: {dist_dir}")
+    if result.returncode:
+        print(f"Build failed (exit code {result.returncode}).", file=sys.stderr)
+        return result.returncode
 
-        if sysname == "darwin":
-            bundle_name = opts.name or str(app_name).replace(" ", "_")
-            app_bundle = Path(dist_dir) / f"{bundle_name}.app"
-            if app_bundle.is_dir():
-                print("\nPatching bundle metadata ...")
-                patched = patch_macos_plist(
-                    app_bundle,
-                    macos_plist_updates(
-                        version=str(version),
-                        app_name=str(app_name),
-                        min_system_version=detect_macos_min_system_version(),
-                    ),
-                )
-                if patched:
-                    resign_macos_bundle(app_bundle)
-    else:
-        print(f"\nBuild failed (exit code {result.returncode}).", file=sys.stderr)
+    # PyInstaller resolves relative output paths from its subprocess cwd.
+    dist_dir = PROJECT_ROOT / (opts.dist_dir or "dist")
+    if sysname == "darwin" and "--windowed" in pyinstaller_args:
+        bundle_name = opts.name or str(app_name).replace(" ", "_")
+        app_bundle = dist_dir / f"{bundle_name}.app"
+        if not app_bundle.is_dir():
+            print(f"Missing application bundle: {app_bundle}", file=sys.stderr)
+            return 1
+        updates = macos_plist_updates(
+            version=str(version),
+            app_name=str(app_name),
+            min_system_version=detect_macos_min_system_version(),
+        )
+        if not patch_macos_plist(app_bundle, updates) or not resign_macos_bundle(app_bundle):
+            return 1
 
-    return result.returncode
+    print(f"Build succeeded! Output: {dist_dir}")
+    return 0
 
 
 if __name__ == "__main__":

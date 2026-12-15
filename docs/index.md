@@ -19,7 +19,8 @@ API version: see `GUI_API_VERSION` in `app/constants.py`.
 See the package `README.md` (next to `mkdocs.yml`) for run/build instructions.
 
 ```bash
-# from the directory that contains GUI/
+# From the directory that contains GUI/
+python -m pip install -r GUI/requirements.txt
 python -m GUI
 ```
 

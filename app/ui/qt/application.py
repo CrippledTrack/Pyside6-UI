@@ -83,6 +83,7 @@ class QtApplicationBackend:
             container=self._container,
         )
 
+        self._theme_init.on_theme_changed = window._refresh_theme_dependents
         install_dialog_presenter(self._container, QtDialogPresenter(parent=window))
         self._notification_bridge = wire_notifications(self._container, window)
 

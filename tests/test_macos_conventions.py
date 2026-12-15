@@ -413,3 +413,52 @@ def test_min_system_version_comes_from_the_pyside_wheel() -> None:
     detected = build_script.detect_macos_min_system_version()
     major, _, minor = detected.partition(".")
     assert major.isdigit() and minor.isdigit()
+
+
+def test_shutdown_waits_past_initial_timeout():
+    class SlowLoader(_FakeLoader):
+        def wait(self, timeout=None):
+            if timeout is not None:
+                return False
+            return super().wait()
+
+    loader = SlowLoader(running=True)
+    window = _FakeWindow(loader=loader)
+    _finalize(window)
+    assert not loader.isRunning()
+    assert window.close_calls == 1
+
+
+@pytest.mark.parametrize("failure", ["missing", "plist", "sign", "verify", None])
+def test_macos_build_checks_bundle_before_success(tmp_path, monkeypatch, failure):
+    from subprocess import CompletedProcess
+    import plistlib
+
+    build = build_script
+    bundle = tmp_path / "out" / "Demo.app"
+    if failure != "missing":
+        (bundle / "Contents").mkdir(parents=True)
+        if failure != "plist":
+            (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps({}))
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        failed = (failure == "sign" and "--sign" in args) or (
+            failure == "verify" and "--verify" in args
+        )
+        return CompletedProcess(args, int(failed), stderr="test failure" if failed else "")
+
+    monkeypatch.setattr(build, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(build.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(build, "_load_constants", lambda: {"VERSION_NAME": "Demo"})
+    monkeypatch.setattr(build, "detect_macos_min_system_version", lambda: "13.0")
+    monkeypatch.setattr(build.subprocess, "run", run)
+    result = build.main(["--windowed", "--skip-build-info", "--dist-dir", "out"])
+    assert (result == 0) == (failure is None)
+    if failure in (None, "verify"):
+        assert calls[-1] == ["codesign", "--verify", "--deep", "--strict", str(bundle)]
+    if failure == "sign":
+        assert "--sign" in calls[-1]
+    if failure in ("missing", "plist"):
+        assert len(calls) == 1

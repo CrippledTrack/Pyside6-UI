@@ -44,7 +44,8 @@ def format_notification_age(
     hours = minutes // 60
     if hours < 24:
         return f"{hours}h ago"
-    month_day = timestamp.strftime("%b %d").replace("  ", " ")
+    # Unpadded day ("Sep 5"); strftime %d zero-pads and %-d is not portable.
+    month_day = f"{timestamp.strftime('%b')} {timestamp.day}"
     if timestamp.year != current.year:
         return f"{month_day}, {timestamp.year}"
     return month_day
@@ -143,11 +144,11 @@ class NotificationService:
 
         Unknown objects are ignored so a stale UI row cannot raise.
         """
-        try:
-            self._notifications.remove(notification)
-        except ValueError:
-            return
-        self._notify_unread_count()
+        for index, entry in enumerate(self._notifications):
+            if entry is notification:
+                del self._notifications[index]
+                self._notify_unread_count()
+                return
 
     def clear_all(self) -> None:
         """Clear all notifications."""

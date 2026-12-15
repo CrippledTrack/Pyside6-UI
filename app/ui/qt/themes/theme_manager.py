@@ -12,7 +12,6 @@ import importlib
 import os
 import json
 import logging
-import platform
 from pathlib import Path
 from types import MappingProxyType
 from typing import Callable, Dict, List, Optional, Any, TYPE_CHECKING
@@ -153,7 +152,8 @@ class ThemeManager:
         self._themes: Dict[str, Any] = {}
         self.builtin_theme_names: set = set()  # Track built-in theme names
         self.settings_service = settings_service
-        self.current_theme = ""  # Initialize current theme
+        self.current_theme = "default"
+        self.follow_system_theme = False
         self._last_stylesheet = ""  # Track last applied stylesheet for refreshes
         # Capture initial system palette before any theme is applied
         self._initial_palette = QApplication.style().standardPalette()
@@ -337,11 +337,14 @@ class ThemeManager:
         """Whether the UI is running in legacy (classic) mode."""
         return self._use_legacy
     
-    def apply_theme(self, theme_name: str, new_ui_enabled: Optional[bool] = None) -> bool:
+    def apply_theme(
+        self, theme_name: str, new_ui_enabled: Optional[bool] = None, *, persist: bool = True
+    ) -> bool:
         """Apply a theme to the application
         
         Args:
             theme_name: Name of the theme to apply
+            persist: Save an explicit selection and stop following system changes.
             new_ui_enabled: If False, uses classic stylesheet generator.
                           If None, checks settings_service for the flag.
         """
@@ -386,13 +389,8 @@ class ThemeManager:
                 self.current_theme = theme_name
                 logger.info(f"Applied theme: {theme_name} (classic_ui=True)")
                 
-                # Save theme preference
-                if self.settings_service:
-                    try:
-                        self.settings_service.save_theme_preference(theme_name)
-                    except Exception as e:
-                        logger.warning(f"Failed to save theme preference: {e}")
-                
+                if persist:
+                    self._save_selection(theme_name)
                 return True
             except Exception as e:
                 logger.error(f"Failed to apply theme {theme_name}: {e}")
@@ -428,32 +426,38 @@ class ThemeManager:
             self.current_theme = theme_name
             logger.info(f"Applied theme: {theme_name} (new_ui={new_ui_enabled})")
             
-            # Save theme preference if settings service is available
-            if self.settings_service:
-                try:
-                    self.settings_service.save_theme_preference(theme_name)
-                except Exception as e:
-                    logger.warning(f"Failed to save theme preference: {e}")
-            
+            if persist:
+                self._save_selection(theme_name)
             return True
         except Exception as e:
             logger.error(f"Failed to apply theme {theme_name}: {e}")
             return False
     
-    def detect_system_dark_mode(self) -> bool:
-        """Detect whether the system prefers dark mode.
-
-        Falls back to previous app behavior: if detection fails, default to
-        dark on Linux and light elsewhere.
-        """
-        try:
-            return QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
-        except Exception:
+    def _save_selection(self, theme_name: str) -> None:
+        self.follow_system_theme = False
+        if self.settings_service:
             try:
-                current_platform = platform.system().lower()
-            except Exception:
-                current_platform = ""
-            return current_platform == "linux"
+                self.settings_service.save_theme_preference(theme_name)
+            except Exception as exc:
+                logger.warning("Failed to save theme preference: %s", exc)
+
+    @staticmethod
+    def system_theme_name(scheme: Any) -> Optional[str]:
+        colors = getattr(Qt, "ColorScheme", None)
+        if colors is not None:
+            if scheme == colors.Dark:
+                return "dark"
+            if scheme == colors.Light:
+                return "light"
+        return None
+
+    def detect_system_dark_mode(self) -> Optional[bool]:
+        """Return None if Qt cannot determine the system appearance."""
+        try:
+            name = self.system_theme_name(QApplication.styleHints().colorScheme())
+        except (AttributeError, RuntimeError):
+            return None
+        return None if name is None else name == "dark"
 
     def apply_auto_theme(self, saved_theme: Optional[str] = None) -> str:
         """Detect and apply the appropriate theme ('dark' or 'light').
@@ -468,6 +472,7 @@ class ThemeManager:
             self.load_builtin_themes()
             self.load_custom_themes()
         
+        self.follow_system_theme = False
         # Use saved theme preference if available
         if saved_theme and self._has_theme(saved_theme):
             theme_name = saved_theme
@@ -487,11 +492,15 @@ class ThemeManager:
             else:
                 # Auto-detect based on system preference
                 is_dark = self.detect_system_dark_mode()
+                self.follow_system_theme = True
+                if is_dark is None:
+                    # Leave the existing palette alone until Qt reports a known scheme.
+                    return self.current_theme
                 theme_name = "dark" if is_dark else "light"
                 logger.info(f"Applying auto-detected theme: {theme_name}")
         
         # apply_theme will automatically check settings_service for new_ui_enabled
-        self.apply_theme(theme_name)
+        self.apply_theme(theme_name, persist=False)
         return theme_name
     
     def _apply_stylesheet(self, stylesheet: str):

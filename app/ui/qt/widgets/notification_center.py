@@ -20,6 +20,7 @@ from ..bindings import (
     QPushButton,
     QFrame,
     QTimer,
+    QKeySequence,
     Signal,
 )
 
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
 from ....constants import CURRENT_PLATFORM
 from ....services.notification_service import NotificationType, format_notification_age
 from ..themes.theme_manager import ThemeManager
+from ..controllers.shortcut_manager import default_shortcut_sequences
 
 _EMPTY_LABEL_NAME = "emptyNotificationsLabel"
 _AGE_REFRESH_MS = 30_000
@@ -258,9 +260,19 @@ class NotificationCenterWidget(QWidget):
 
         self.setup_ui()
 
+        self._toggle_key = QKeySequence(default_shortcut_sequences()["notifications"])
         self._unsub_added = None
+        self._unsub_unread = None
         self._subscribe()
         self.destroyed.connect(self._unsubscribe)
+
+    def keyPressEvent(self, event) -> None:
+        # A Qt.Popup takes focus away from the main window's shortcuts.
+        if QKeySequence(event.keyCombination()) == self._toggle_key:
+            event.accept()
+            self.close()
+            return
+        super().keyPressEvent(event)
 
     def _subscribe(self) -> None:
         if getattr(self, "_unsub_added", None) is not None:
@@ -268,16 +280,41 @@ class NotificationCenterWidget(QWidget):
         self._unsub_added = self.notification_service.subscribe_added(
             self.on_notification_added
         )
+        self._unsub_unread = self.notification_service.subscribe_unread_changed(
+            self._sync_history
+        )
+
+    def _sync_history(self, _count: int) -> None:
+        # The service also publishes the count after removals and clears, even
+        # when only read rows were removed. Equal lengths can hide stale rows.
+        if not self.isVisible():
+            return
+        self._reconcile_rows()
+
+    def _reconcile_rows(self) -> None:
+        history = self.notification_service.get_notifications()
+        remaining = {id(note) for note in history}
+        items = []
+        for item in self._item_widgets():
+            if id(item.notification) in remaining:
+                items.append(item)
+            else:
+                self.scroll_layout.removeWidget(item)
+                item.deleteLater()
+        if len(items) != len(history) or any(
+            item.notification is not note for item, note in zip(items, history)
+        ):
+            self.refresh_list()
+        elif not history and self.clear_btn.isEnabled():
+            self._show_empty_state()
+            self._update_clear_enabled()
 
     def _unsubscribe(self, *_args: object) -> None:
-        unsub = getattr(self, "_unsub_added", None)
-        if unsub is None:
-            return
-        self._unsub_added = None
-        try:
-            unsub()
-        except Exception:
-            pass
+        for attr in ("_unsub_added", "_unsub_unread"):
+            unsub = getattr(self, attr, None)
+            if unsub is not None:
+                setattr(self, attr, None)
+                unsub()
 
     def closeEvent(self, event) -> None:
         # Qt.Popup click-outside calls close(). The widget is reused, so
@@ -585,7 +622,10 @@ class NotificationCenterWidget(QWidget):
 
     def _make_item(self, notification: Notification) -> NotificationItemWidget:
         item = NotificationItemWidget(notification, self.theme_manager)
-        item.dismiss_requested.connect(self._on_item_dismissed)
+        if callable(getattr(self.notification_service, "remove_notification", None)):
+            item.dismiss_requested.connect(self._on_item_dismissed)
+        else:
+            item.dismiss_btn.hide()  # Hosts using the 6.0 service interface.
         return item
 
     def _trim_to_history(self) -> None:
@@ -630,19 +670,12 @@ class NotificationCenterWidget(QWidget):
     def _on_item_dismissed(self, notification: Notification) -> None:
         """Remove one notification from history and the list."""
         self.notification_service.remove_notification(notification)
-        for widget in self._item_widgets():
-            if widget.notification is notification:
-                self.scroll_layout.removeWidget(widget)
-                widget.deleteLater()
-                break
-        if not self._item_widgets():
-            self._show_empty_state()
-        self._update_clear_enabled()
+        self._reconcile_rows()
 
     def clear_notifications(self) -> None:
         """Clear all notifications."""
         self.notification_service.clear_all()
-        self.refresh_list()
+        self._reconcile_rows()
 
     def showEvent(self, event) -> None:
         """Sync history, then mark all notifications as read."""

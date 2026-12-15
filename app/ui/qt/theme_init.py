@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Callable, Optional
 
 
 logger = logging.getLogger(__name__)
@@ -14,7 +14,7 @@ class ThemeInitService:
 
     def __init__(self) -> None:
         self._theme_manager: Any = None
-        self._settings_service: Any = None
+        self.on_theme_changed: Optional[Callable[[str], None]] = None
 
     def initialize(self, container: Any, settings_service: Any) -> Any:
         from .themes.theme_manager import ThemeManager
@@ -24,7 +24,6 @@ class ThemeInitService:
         logger.info("ThemeManager registered in container")
 
         self._theme_manager = theme_manager
-        self._settings_service = settings_service
 
         saved_theme = settings_service.get_theme_preference()
         theme_manager.apply_auto_theme(saved_theme=saved_theme)
@@ -50,18 +49,17 @@ class ThemeInitService:
             # theme resolved at startup.
             logger.debug(f"Not following system color scheme changes: {e}")
 
-    def _on_color_scheme_changed(self, *_args: Any) -> None:
-        if self._theme_manager is None:
+    def _on_color_scheme_changed(self, scheme: Any) -> None:
+        manager = self._theme_manager
+        if manager is None or not manager.follow_system_theme:
             return
-        try:
-            saved_theme = self._settings_service.get_theme_preference()
-        except Exception:
-            saved_theme = None
-        if saved_theme:
-            # An explicitly chosen theme is not supposed to track the system.
+        name = manager.system_theme_name(scheme)
+        if name is None or name == manager.get_current_theme():
             return
-        applied = self._theme_manager.apply_auto_theme(saved_theme=None)
-        logger.info(f"System color scheme changed, reapplied theme: {applied}")
+        if manager.settings_service.get_theme_preference():
+            return
+        if manager.apply_theme(name, persist=False) and self.on_theme_changed:
+            self.on_theme_changed(name)
 
 
 __all__ = ["ThemeInitService"]

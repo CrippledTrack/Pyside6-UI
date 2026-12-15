@@ -151,3 +151,37 @@ def test_bell_tooltip_is_plain_notifications() -> None:
     )
     assert manager.notif_btn.toolTip() == "Notifications"
     assert manager.notif_btn.accessibleName() == "Notifications"
+
+
+def test_live_external_removal_and_clear() -> None:
+    service = NotificationService()
+    service.add_notification("first", NotificationType.INFO)
+    service.add_notification("second", NotificationType.INFO)
+    popup = NotificationCenterWidget(service, _theme())
+    popup.show()
+    try:
+        service.remove_notification(service.get_notifications()[0])
+        assert [w.notification.message for w in popup._item_widgets()] == ["first"]
+        service.add_notification("third", NotificationType.INFO)
+        assert [w.notification.message for w in popup._item_widgets()] == ["third", "first"]
+        service.clear_all()
+        assert _empty_label(popup) is not None
+        assert not popup.clear_btn.isEnabled()
+    finally:
+        popup.close()
+
+
+def test_notification_shortcut_closes_focused_popup() -> None:
+    from GUI.app.ui.qt.bindings import QEvent, QKeyEvent, QKeySequence
+    from GUI.app.ui.qt.controllers.shortcut_manager import default_shortcut_sequences
+
+    app = _ensure_qapp()
+    popup = NotificationCenterWidget(NotificationService(), _theme())
+    popup.show()
+    try:
+        key = QKeySequence(default_shortcut_sequences()["notifications"])[0]
+        event = QKeyEvent(QEvent.Type.KeyPress, key.key(), key.keyboardModifiers())
+        app.sendEvent(popup, event)
+        assert not popup.isVisible()
+    finally:
+        popup.close()
