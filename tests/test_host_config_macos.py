@@ -133,3 +133,13 @@ def test_concurrent_migration_preserves_newer_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(host_config.shutil, "copyfile", concurrent_write)
     assert not migrate_legacy_settings(old, new)
     assert new.read_text() == "newer"
+
+
+@pytest.mark.parametrize("identifier", ["/tmp/other", "../other", "..", "."])
+def test_bundle_identifier_must_be_one_directory_name(tmp_path, identifier):
+    exe = _fake_bundle(tmp_path, identifier)
+    library = tmp_path / "Library"
+    assert macos_bundle_user_dirs("darwin", True, str(exe), tmp_path) == (
+        library / "Application Support" / "Tool",
+        library / "Logs" / "Tool",
+    )

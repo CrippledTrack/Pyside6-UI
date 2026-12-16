@@ -107,3 +107,12 @@ def test_equal_notification_does_not_remove_another_entry() -> None:
     original = service.get_notifications()[0]
     service.remove_notification(replace(original))
     assert service.get_notifications() == [original]
+
+
+def test_aware_timestamp_uses_its_own_clock() -> None:
+    from datetime import timezone
+
+    for offset in (-10, 10):
+        zone = timezone(timedelta(hours=offset))
+        stamp = datetime.now(zone) - timedelta(minutes=5)
+        assert format_notification_age(stamp) == "5m ago"

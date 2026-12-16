@@ -42,6 +42,9 @@ def _bundle_identifier(contents_dir: Path) -> Optional[str]:
     except Exception:
         return None
     value = str(value or "").strip()
+    # The identifier becomes a single directory name under each Library root.
+    if "/" in value or "\x00" in value or value in {".", ".."}:
+        return None
     return value or None
 
 
@@ -83,6 +86,8 @@ def macos_bundle_user_dirs(
         return None
 
     folder = _bundle_identifier(contents_dir) or bundle_dir.stem
+    if folder in {".", ".."}:
+        folder = bundle_dir.name
     library = (home if home is not None else Path.home()) / "Library"
     return library / "Application Support" / folder, library / "Logs" / folder
 

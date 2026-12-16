@@ -185,3 +185,17 @@ def test_notification_shortcut_closes_focused_popup() -> None:
         assert not popup.isVisible()
     finally:
         popup.close()
+
+
+def test_parent_destruction_releases_popup_subscriptions() -> None:
+    from GUI.app.ui.qt.bindings import QEvent
+
+    app = _ensure_qapp()
+    service = NotificationService()
+    parent = QMainWindow()
+    widget = NotificationCenterWidget(service, _theme(), parent)
+    widget.show()
+    parent.deleteLater()
+    app.sendPostedEvents(parent, QEvent.Type.DeferredDelete)
+    assert service._added_subscribers == []
+    assert service._unread_subscribers == []

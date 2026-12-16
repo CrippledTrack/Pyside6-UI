@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Callable, List, Optional
 
@@ -28,13 +28,17 @@ def format_notification_age(
     Under a day: ``Nh ago``. Older: a calendar date (``Sep 19``, or
     ``Sep 19, 2025`` when the year differs from *now*).
     """
-    current = now or datetime.now()
+    current = now or datetime.now(timestamp.tzinfo)
     if timestamp.tzinfo is not None and current.tzinfo is None:
         current = current.replace(tzinfo=timestamp.tzinfo)
     elif timestamp.tzinfo is None and current.tzinfo is not None:
         timestamp = timestamp.replace(tzinfo=current.tzinfo)
 
-    delta = current - timestamp
+    # Measure elapsed time across daylight-saving transitions in UTC.
+    if timestamp.tzinfo is not None:
+        delta = current.astimezone(timezone.utc) - timestamp.astimezone(timezone.utc)
+    else:
+        delta = current - timestamp
     seconds = int(delta.total_seconds())
     if seconds < 60:
         return "just now"

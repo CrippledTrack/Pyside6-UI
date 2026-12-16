@@ -29,6 +29,12 @@ Constants merge the same way: host overrides → GUI defaults. `GUI_API_VERSION`
 
 See `plugins/example_plugin.py` in this package for a plugin that exercises the main extension interfaces and the backend-neutral `definitions` kit. `plugins/privileged_probe_plugin.py` runs `id` through the privileged pipe daemon (Linux/macOS).
 
+External plugin files load as standalone modules. When copying a sample into
+the executable’s `plugins/` directory, change its package-relative imports to
+absolute imports, including imports inside functions. For example, use
+`from GUI.plugin_system.base import BaseTabPlugin` and
+`from GUI.app.ui.definitions import tab_root`.
+
 ## Backend-neutral tab content
 
 New tabs should implement `create_tab_content(context)` and build their content

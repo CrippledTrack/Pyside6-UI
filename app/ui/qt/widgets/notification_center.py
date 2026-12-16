@@ -7,6 +7,7 @@ and allows dismissing one row or clearing the whole history.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from typing import TYPE_CHECKING, List, Optional
 
 from ..bindings import (
@@ -261,10 +262,12 @@ class NotificationCenterWidget(QWidget):
         self.setup_ui()
 
         self._toggle_key = QKeySequence(default_shortcut_sequences()["notifications"])
-        self._unsub_added = None
-        self._unsub_unread = None
+        # Qt disconnects slots on the popup itself before emitting destroyed.
+        # Keep cleanup independent so parent deletion also releases callbacks.
+        self._subscriptions = ExitStack()
+        self.destroyed.connect(self._subscriptions.close)
+        self._subscribed = False
         self._subscribe()
-        self.destroyed.connect(self._unsubscribe)
 
     def keyPressEvent(self, event) -> None:
         # A Qt.Popup takes focus away from the main window's shortcuts.
@@ -275,14 +278,15 @@ class NotificationCenterWidget(QWidget):
         super().keyPressEvent(event)
 
     def _subscribe(self) -> None:
-        if getattr(self, "_unsub_added", None) is not None:
+        if self._subscribed:
             return
-        self._unsub_added = self.notification_service.subscribe_added(
-            self.on_notification_added
+        self._subscriptions.callback(
+            self.notification_service.subscribe_added(self.on_notification_added)
         )
-        self._unsub_unread = self.notification_service.subscribe_unread_changed(
-            self._sync_history
+        self._subscriptions.callback(
+            self.notification_service.subscribe_unread_changed(self._sync_history)
         )
+        self._subscribed = True
 
     def _sync_history(self, _count: int) -> None:
         # The service also publishes the count after removals and clears, even
@@ -309,18 +313,12 @@ class NotificationCenterWidget(QWidget):
             self._show_empty_state()
             self._update_clear_enabled()
 
-    def _unsubscribe(self, *_args: object) -> None:
-        for attr in ("_unsub_added", "_unsub_unread"):
-            unsub = getattr(self, attr, None)
-            if unsub is not None:
-                setattr(self, attr, None)
-                unsub()
-
     def closeEvent(self, event) -> None:
         # Qt.Popup click-outside calls close(). The widget is reused, so
         # drop the live subscription here and rebuild on the next show.
         self._age_timer.stop()
-        self._unsubscribe()
+        self._subscriptions.close()
+        self._subscribed = False
         super().closeEvent(event)
 
     def hideEvent(self, event) -> None:
