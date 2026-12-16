@@ -22,8 +22,11 @@ on:
       - "plugin_system/**"
       - "themes/**"
       - "scripts/**"
+      - "tests/**"
       - "run.py"
-      - "requirements-*.txt"
+      - "requirements.txt"
+      - "requirements-build.txt"
+      - "requirements-release.txt"
       - ".github/workflows/build-gui.yml"
   pull_request:
     branches: [main]
@@ -33,8 +36,11 @@ on:
       - "plugin_system/**"
       - "themes/**"
       - "scripts/**"
+      - "tests/**"
       - "run.py"
-      - "requirements-*.txt"
+      - "requirements.txt"
+      - "requirements-build.txt"
+      - "requirements-release.txt"
       - ".github/workflows/build-gui.yml"
   release:
     types: [published]
@@ -46,31 +52,51 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'release' }}
 
 jobs:
+  test:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: GUI
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # QtGui loads these libraries at import time, even with the offscreen platform.
+      - name: Install Linux Qt runtime dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0
+      - run: python -m pip install -c GUI/requirements-release.txt pytest -r GUI/requirements.txt
+      - name: Run headless GUI tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest GUI/tests -q
+
   build:
+    needs: test
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
             label: Windows
-            requirements: GUI/requirements-win.txt
             artifact-name: GUI-Windows
             artifact-glob: "GUI/dist/*.exe"
             release-suffix: "-Windows.exe"
 
           - os: ubuntu-22.04
             label: Linux
-            requirements: GUI/requirements-linux.txt
             artifact-name: GUI-Linux
             artifact-glob: "GUI/dist/*"
             release-suffix: "-Linux"
 
           - os: macos-latest
-            label: macOS
-            requirements: GUI/requirements-linux.txt   # same deps (no pywin32)
-            artifact-name: GUI-macOS
-            artifact-glob: "GUI/dist/*"
-            release-suffix: "-macOS"
+            label: macOS (Apple silicon)
+            artifact-name: GUI-macOS-arm64
+            artifact-glob: "GUI/dist/*.zip"
+            release-suffix: "-macOS-arm64.zip"
 
     name: Build – ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
@@ -120,11 +146,24 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r ${{ matrix.requirements }}
+          python -m pip install -c GUI/requirements-release.txt -r GUI/requirements.txt -r GUI/requirements-build.txt
 
       # ----- Build ------------------------------------------------------------
       - name: Run build script
         run: python GUI/scripts/build.py --clean
+
+      # ----- Archive the .app before it touches upload-artifact ---------------
+      # upload-artifact drops symlinks and executable bits, which breaks
+      # Contents/Frameworks and Python.framework inside a macOS bundle. ditto
+      # writes a zip that keeps both, so the downloaded app still launches.
+      - name: Package macOS app bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cd GUI/dist
+          app=$(ls -d *.app | head -n 1)
+          echo "Archiving $app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "${app%.app}.zip"
 
       # ----- Upload CI artifact (always) --------------------------------------
       - name: Upload build artifact
@@ -143,19 +182,17 @@ jobs:
           mkdir -p release-assets
           for item in ${{ matrix.artifact-glob }}; do
             if [ -f "$item" ]; then
-              # Single-file executable (Windows .exe, Linux onefile)
+              # Single file: Windows .exe, Linux onefile, or the macOS .zip made
+              # by ditto above. The suffix carries the extension, so drop it here.
               base=$(basename "$item")
-              name="${base%.*}"
-              ext="${base##*.}"
-              if [ "$base" = "$ext" ]; then
-                cp "$item" "release-assets/${name}${{ matrix.release-suffix }}"
-              else
-                cp "$item" "release-assets/${name}${{ matrix.release-suffix }}"
-              fi
+              cp "$item" "release-assets/${base%.*}${{ matrix.release-suffix }}"
             elif [ -d "$item" ]; then
-              # Directory bundle (macOS onedir) — zip it for the release
+              # Directory bundle (no current matrix entry produces one; macOS
+              # now arrives as a ditto zip) — zip it for the release. -y stores symlinks
+              # instead of following them, which both keeps the archive valid and
+              # avoids duplicating every framework it points at.
               base=$(basename "$item")
-              (cd "$(dirname "$item")" && zip -r "$GITHUB_WORKSPACE/release-assets/${base}${{ matrix.release-suffix }}.zip" "$base")
+              (cd "$(dirname "$item")" && zip -r -y "$GITHUB_WORKSPACE/release-assets/${base}${{ matrix.release-suffix }}.zip" "$base")
             fi
           done
 

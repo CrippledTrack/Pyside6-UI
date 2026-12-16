@@ -26,7 +26,7 @@ class IAdminService(Protocol):
         ...
 
     def get_sudo_status(self) -> Optional[Dict[str, Any]]:
-        """Get Linux sudo status information."""
+        """Get Unix sudo/pkexec status information (Linux and macOS)."""
         ...
 
     def prompt_for_admin_operation(self, operation_description: str) -> bool:
@@ -59,7 +59,7 @@ class IDaemonService(Protocol):
 
 
 class INotificationService(Protocol):
-    """Protocol for notification service."""
+    """Protocol for the toolkit-free notification history service."""
 
     def subscribe_added(self, callback: Callable[["Notification"], None]) -> "Unsubscribe":
         """Subscribe to new notifications."""
@@ -88,6 +88,10 @@ class INotificationService(Protocol):
 
     def mark_all_as_read(self) -> None:
         """Mark all notifications as read."""
+        ...
+
+    def remove_notification(self, notification: "Notification") -> None:
+        """Remove a single notification from history."""
         ...
 
     def clear_all(self) -> None:

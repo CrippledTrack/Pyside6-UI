@@ -6,7 +6,7 @@ Manages multiple toast notifications.
 from __future__ import annotations
 
 import logging
-from typing import Optional, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 from ..bindings import QObject, QEvent
 
 from ..themes.theme_manager import ThemeManager
@@ -18,20 +18,41 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_TOAST_DURATION_MS = 3000
+
+# Minimum on-screen time per type when the caller does not pass a duration.
+# Warnings and errors keep their longer floor even if the user's preferred
+# duration is shorter; loading toasts are deliberately brief.
+_TYPE_DURATION_FLOOR_MS = {
+    "warning": 4000,
+    "error": 5000,
+}
+_FIXED_TYPE_DURATION_MS = {
+    "loading": 2000,
+}
+
 
 class ToastManager(QObject):
-    """Manages multiple toast notifications."""
-    
+    """Manages multiple toast notifications.
+
+    When a settings service is supplied, its toast preferences are honoured:
+    ``get_toast_notifications_enabled()`` False hides toasts (history is still
+    recorded), and ``get_toast_duration()`` is the default on-screen time for
+    calls that do not pass an explicit ``duration``.
+    """
+
     def __init__(
         self,
         theme_manager: ThemeManager,
         notification_service: NotificationService,
-        parent_widget: Optional[QWidget] = None
+        parent_widget: Optional[QWidget] = None,
+        settings_service: Optional[Any] = None,
     ) -> None:
         super().__init__(parent_widget)
         self.parent_widget = parent_widget
         self.theme_manager = theme_manager
         self.notification_service = notification_service
+        self.settings_service = settings_service
         self.active_toasts: list[ToastNotification] = []
         # When True, NotificationShellBridge should not display again (we already will).
         self._suppress_bridge_display = False
@@ -41,11 +62,45 @@ class ToastManager(QObject):
             
     def eventFilter(self, obj: 'QObject', event: 'QEvent') -> bool:
         """Handle parent widget resize to reposition toasts."""
-        if obj == self.parent_widget and event.type() == QEvent.Type.Resize:
+        # getattr: Qt can deliver events during teardown after Python state is gone.
+        parent = getattr(self, "parent_widget", None)
+        if parent is not None and obj == parent and event.type() == QEvent.Type.Resize:
             self._reposition_toasts(animate=False)
         return super().eventFilter(obj, event)
-    
-    def show_toast(self, message: str, notification_type: str = "info", duration: int = 3000) -> None:
+
+    def toasts_enabled(self) -> bool:
+        """Return the user's toast preference (True without a settings service)."""
+        if self.settings_service is None:
+            return True
+        try:
+            return bool(self.settings_service.get_toast_notifications_enabled())
+        except Exception as e:
+            logger.debug(f"Could not read toast enabled setting: {e}")
+            return True
+
+    def resolve_duration(self, notification_type: str, duration: Optional[int]) -> int:
+        """Return the on-screen time in ms; an explicit *duration* always wins."""
+        if duration is not None:
+            return int(duration)
+        fixed = _FIXED_TYPE_DURATION_MS.get(notification_type)
+        if fixed is not None:
+            return fixed
+        preferred = DEFAULT_TOAST_DURATION_MS
+        if self.settings_service is not None:
+            try:
+                value = int(self.settings_service.get_toast_duration())
+                if value > 0:
+                    preferred = value
+            except Exception as e:
+                logger.debug(f"Could not read toast duration setting: {e}")
+        return max(preferred, _TYPE_DURATION_FLOOR_MS.get(notification_type, 0))
+
+    def show_toast(
+        self,
+        message: str,
+        notification_type: str = "info",
+        duration: Optional[int] = None,
+    ) -> None:
         """Show a toast and record it in notification history (once)."""
         if self.notification_service:
             try:
@@ -73,9 +128,15 @@ class ToastManager(QObject):
         self,
         message: str,
         notification_type: str = "info",
-        duration: int = 3000,
+        duration: Optional[int] = None,
     ) -> None:
-        """Show a toast visually without writing to notification history."""
+        """Show a toast visually without writing to notification history.
+
+        Does nothing when the user has turned toast notifications off.
+        """
+        if not self.toasts_enabled():
+            return
+        duration = self.resolve_duration(notification_type, duration)
         max_toasts = 5
         while len(self.active_toasts) >= max_toasts:
             oldest = self.active_toasts.pop(0)
@@ -119,23 +180,23 @@ class ToastManager(QObject):
                 toast.move(target_x, current_y)
             current_y += toast.height() + 10
     
-    def show_info(self, message: str, duration: int = 3000) -> None:
+    def show_info(self, message: str, duration: Optional[int] = None) -> None:
         """Show info toast."""
         self.show_toast(message, "info", duration)
-    
-    def show_success(self, message: str, duration: int = 3000) -> None:
+
+    def show_success(self, message: str, duration: Optional[int] = None) -> None:
         """Show success toast."""
         self.show_toast(message, "success", duration)
-    
-    def show_warning(self, message: str, duration: int = 4000) -> None:
+
+    def show_warning(self, message: str, duration: Optional[int] = None) -> None:
         """Show warning toast."""
         self.show_toast(message, "warning", duration)
-    
-    def show_error(self, message: str, duration: int = 5000) -> None:
+
+    def show_error(self, message: str, duration: Optional[int] = None) -> None:
         """Show error toast."""
         self.show_toast(message, "error", duration)
-    
-    def show_loading(self, message: str, duration: int = 2000) -> None:
+
+    def show_loading(self, message: str, duration: Optional[int] = None) -> None:
         """Show loading toast."""
         self.show_toast(message, "loading", duration)
     

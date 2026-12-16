@@ -1,14 +1,16 @@
-"""How to run GUI headless smoke tests
+# Headless GUI tests
 
-From the repository root (parent of ``GUI/``)::
+From the parent directory of `GUI/`, install the runtime dependencies and pytest with the CI constraints.
 
 ```bash
+python -m pip install -c GUI/requirements-release.txt -r GUI/requirements.txt pytest
 python -m pytest GUI/tests -q
 ```
 
-Or from inside the GUI submodule::
+From inside the GUI directory, use the shorter paths.
 
 ```bash
+python -m pip install -c requirements-release.txt -r requirements.txt pytest
 python -m pytest tests -q
 ```
 
@@ -28,6 +30,4 @@ pacman detected by tool presence, not distro ID), and the current synchronous
 dialog contracts. Theme JSON export stores stylesheets as line arrays and still loads
 older string-form files. They do not start pkexec/sudo or require a display.
 
-CI runs ``python -m pytest GUI/tests -q`` from `.github/workflows/test-gui.yml`.
-
-"""
+CI runs ``python -m pytest GUI/tests -q`` from `.github/workflows/build-gui.yml`.

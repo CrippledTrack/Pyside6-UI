@@ -49,35 +49,66 @@ if __name__ == "__main__":
     raise SystemExit(run(sys.argv))
 ```
 
-## Virtual environment and PySide6
+## Install dependencies
 
-- Windows (PowerShell):
+Run the following commands from the GUI directory using an activated virtual environment. The same files work on Linux, macOS, and Windows. Pip installs `pywin32` only on Windows.
 
-  ```bash
-  py -m venv .venv
-  .\.venv\Scripts\Activate.ps1
-  python -m pip install --upgrade pip
-  pip install PySide6
-  ```
+| File | Purpose |
+|---|---|
+| `requirements.txt` | Run the application from source with PySide6 and psutil. |
+| `requirements-build.txt` | Add PyInstaller for packaging. |
+| `requirements-release.txt` | Constrain versions for CI tests and release builds. Use with `-c`. |
+| `requirements-docs.txt` | Build the documentation independently of the Qt environment. |
 
-- Linux/macOS:
+Create and activate a virtual environment on Windows using PowerShell.
 
-  ```bash
-  python3 -m venv .venv
-  source .venv/bin/activate
-  python -m pip install --upgrade pip
-  pip install PySide6
-  ```
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+On Linux or macOS, use the following commands.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+Install the runtime dependencies and start the application.
+
+```bash
+python -m pip install -r requirements.txt
+python run.py
+```
 
 ## Build a standalone binary (PyInstaller)
 
+For a development build, install the runtime and packaging dependencies together.
+
 ```bash
-cd GUI && python3 scripts/build.py
-# or from the parent project:
-python3 GUI/scripts/build.py
+python -m pip install -r requirements.txt -r requirements-build.txt
+python scripts/build.py
 ```
 
-Uses `run.py` as the entry. Options: `python3 scripts/build.py --help`.
+To match the release jobs, use Python 3.12 and apply the version constraints during installation.
+
+```bash
+python -m pip install -c requirements-release.txt -r requirements.txt -r requirements-build.txt
+python scripts/build.py --clean
+```
+
+The standalone entry point is `run.py`. From the parent directory, use `python GUI/scripts/build.py`. See `python scripts/build.py --help` for build options.
+
+### macOS bundles
+
+The build produces `dist/<Name>.app` (always one-directory; PyInstaller is deprecating one-file windowed bundles). After PyInstaller runs, the script patches `Info.plist` with the version, display name and OS floor, then re-applies and verifies the **ad-hoc** signature. A missing bundle, metadata error, or failed signature check stops the windowed build.
+
+- Pass `--bundle-identifier com.yourcompany.yourapp` (or set `BUNDLE_IDENTIFIER` in host constants) instead of shipping the derived `com.example.*` placeholder. macOS keys preferences and permission grants off this value.
+- `--icon` needs a `.icns` file on macOS; other formats are skipped with a warning.
+- The bundle is ad-hoc signed and **not notarized**, so a copy downloaded from a release is quarantined. Clear it with `xattr -dr com.apple.quarantine <Name>.app`, or right-click → Open once.
+- Archive the bundle with `ditto -c -k --sequesterRsrc --keepParent <Name>.app <Name>.zip`. Plain `zip -r` and GitHub's `upload-artifact` both drop symlinks and executable bits, which corrupts `Contents/Frameworks` and `Python.framework`.
+- Only the runner's own architecture is built, because PySide6 does not reliably publish `universal2` wheels. CI releases an Apple-silicon bundle.
+- A frozen `.app` keeps its writable files outside the bundle: `settings.json` goes in `~/Library/Application Support/<bundle id>/` and logs go in `~/Library/Logs/<bundle id>/`. A `settings.json` that an older build left next to the executable is copied over once. Hosts that inject a `HostConfig` with `user_data_dir` keep full control.
 
 ## Host plugin directories
 
@@ -95,6 +126,8 @@ Sample plugins in `GUI/plugins/` are framework examples (loaded when runtime `is
 - Standalone: run `python run.py` from inside `GUI/`.
 
 ## Classic vs modern Qt UI
+
+Leave `theme` in settings and `DEFAULT_THEME` in host constants blank to follow the system appearance. Only Light and Dark reports trigger a switch. Unknown leaves the current appearance unchanged. An existing saved theme stays fixed.
 
 Themes live under `app/ui/qt/themes/` (not a top-level `themes/` package).
 

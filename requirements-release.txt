@@ -1,0 +1,7 @@
+# Constraints for the Python 3.12 release jobs. Use with pip install -c.
+PySide6==6.12.1
+psutil==7.2.2
+pywin32==312; sys_platform == "win32"
+PyInstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pytest==9.2.0

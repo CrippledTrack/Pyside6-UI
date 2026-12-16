@@ -66,6 +66,7 @@ VERSION_NAME = constants.VERSION_NAME
 
 # Import centralized platform constant
 from ...constants import CURRENT_PLATFORM
+from ...utils.elevation import supports_privileged_daemon
 
 
 logger = logging.getLogger(__name__)
@@ -121,8 +122,8 @@ class MainWindow(QMainWindow):
         self.daemon_service = container.get(IDaemonService)
         self.plugin_service = container.get(PluginService)
         
-        # Register daemon refresh callback on Linux
-        if CURRENT_PLATFORM == "linux":
+        # Register daemon refresh callback on Linux/macOS
+        if supports_privileged_daemon():
             self.daemon_service.register_refresh_callback(self._refresh_admin_tabs)
         
         # Pre-declare attributes that are created during deferred init,
@@ -178,6 +179,12 @@ class MainWindow(QMainWindow):
         self.tab_widget = QTabWidget()
         self.tab_widget.hide()
         self.tab_widget.setMovable(True)
+        # Don't take the macOS style's tab-bar defaults: without scroll arrows the
+        # bar's minimum width covers every tab and widens the window as tabs load,
+        # and ElideRight squeezes every label to an ellipsis once the bar overflows.
+        # Scroll full-width tabs instead, as Fusion does.
+        self.tab_widget.tabBar().setUsesScrollButtons(True)
+        self.tab_widget.tabBar().setElideMode(Qt.TextElideMode.ElideNone)
         self.tab_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         if getattr(constants, "SINGLE_PLUGIN_MODE", False):
             self.tab_widget.tabBar().hide()
@@ -217,7 +224,11 @@ class MainWindow(QMainWindow):
         """Create and configure the status bar."""
         status_bar = QStatusBar(self)
         self.setStatusBar(status_bar)
-        status_bar.setMaximumHeight(20)
+        # Keep the bar thin, but derive the cap from the font: a fixed 20px clips
+        # descenders at the 13pt macOS system size.
+        status_bar.setMaximumHeight(
+            max(20, status_bar.fontMetrics().height() + 8)
+        )
         
         # Create status bar manager - now passes dependencies directly
         from .controllers.status_bar_manager import StatusBarManager
@@ -524,9 +535,12 @@ class MainWindow(QMainWindow):
         self, theme_name: str, new_ui_enabled: Optional[bool] = None
     ) -> bool:
         """Apply a theme once, persist, and refresh dependent chrome."""
+        persist = new_ui_enabled is None
         if self.settings_service and new_ui_enabled is None:
             new_ui_enabled = self.settings_service.get_new_ui_enabled()
-        if not self.theme_manager.apply_theme(theme_name, new_ui_enabled=new_ui_enabled):
+        if not self.theme_manager.apply_theme(
+            theme_name, new_ui_enabled=new_ui_enabled, persist=persist
+        ):
             return False
         self._refresh_theme_dependents(theme_name)
         return True
@@ -545,12 +559,12 @@ class MainWindow(QMainWindow):
         """Restart the application with administrator/root privileges.
         
         On Windows: Restarts the entire application as administrator.
-        On Linux: Starts the privileged daemon (GUI continues running as normal user).
+        On Linux/macOS: Starts the privileged daemon (GUI continues running as a normal user).
         """
         try:
             success, error_msg = self.admin_service.restart_as_admin()
             
-            if CURRENT_PLATFORM == "linux":
+            if supports_privileged_daemon():
                 if success:
                     self.toast_manager.show_success("Privileged daemon started successfully")
                     if self.menu_controller:
@@ -558,7 +572,7 @@ class MainWindow(QMainWindow):
                 else:
                     detail = error_msg or (
                         "Could not start the privileged daemon. "
-                        "Approve the pkexec/sudo prompt and check logs."
+                        "Approve the elevation prompt and check logs."
                     )
                     self.toast_manager.show_error(f"Failed to start daemon: {detail}")
             elif CURRENT_PLATFORM != "windows":
@@ -568,7 +582,7 @@ class MainWindow(QMainWindow):
                     )
         except Exception as e:
             logger.error(f"Failed to restart as administrator: {e}")
-            if CURRENT_PLATFORM == "linux":
+            if supports_privileged_daemon():
                 self.toast_manager.show_error(f"Failed to start privileged daemon: {e}")
             else:
                 self.toast_manager.show_error(f"Failed to restart as administrator: {e}")
@@ -587,7 +601,7 @@ class MainWindow(QMainWindow):
         # Refresh admin tabs through tab controller
         # The tab controller will handle reloading tabs when they are activated
         # We just need to trigger a refresh of the current tab if it's an admin placeholder
-        if CURRENT_PLATFORM == "linux" and self.daemon_service.is_available():
+        if supports_privileged_daemon() and self.daemon_service.is_available():
             current_index = self.tab_widget.currentIndex()
             if current_index >= 0:
                 # Trigger tab change to reload if needed
@@ -650,6 +664,7 @@ class MainWindow(QMainWindow):
             theme_manager=self.theme_manager,
             notification_service=self.container.get(INotificationService),
             parent_widget=self,
+            settings_service=self.settings_service,
         )
     
     def setup_shortcuts(self) -> None:
@@ -664,6 +679,7 @@ class MainWindow(QMainWindow):
         self.shortcut_manager.nextTab.connect(self.next_tab)
         self.shortcut_manager.prevTab.connect(self.previous_tab)
         self.shortcut_manager.toggleFullscreen.connect(self.toggle_fullscreen)
+        self.shortcut_manager.toggleNotifications.connect(self.toggle_notification_center)
     
     def next_tab(self) -> None:
         """Switch to next tab."""
@@ -689,7 +705,37 @@ class MainWindow(QMainWindow):
             self.showNormal()
         else:
             self.showFullScreen()
+
+    def toggle_notification_center(self) -> None:
+        """Toggle the status-bar notification history popup."""
+        if self.status_bar_manager:
+            self.status_bar_manager.toggle_notification_center()
     
+    def finalize_shutdown(self) -> None:
+        """Run window teardown for quit paths that never close the window.
+
+        Window geometry, session state, extension shutdown and tab disposal all
+        live in ``closeEvent``. Qt 6's ``quit()`` does close top-level windows
+        first, so the macOS Quit item reaches that path, but ``exit()`` and any
+        other direct event-loop stop do not, and then nothing is saved.
+
+        ``closeEvent`` waits for tab discovery by re-posting itself on a timer,
+        which is not dependable once the loop is stopping, so the loader is
+        drained here before running the normal close path.
+        """
+        if self._close_complete:
+            return
+        loader = getattr(self, 'tab_loader', None)
+        if loader is not None:
+            loader.cancel()
+            if loader.isRunning():
+                if not loader.wait(5000):
+                    logger.warning("Waiting for plugin discovery to finish before shutdown")
+                    # The event loop cannot service a deferred close after aboutToQuit.
+                    # Never destroy a running QThread or dispose its plugins mid-discovery.
+                    loader.wait()
+        self.close()
+
     def closeEvent(self, event: QCloseEvent) -> None:
         """Handle window close event to save settings."""
         if self._close_complete:
@@ -809,7 +855,7 @@ class MainWindow(QMainWindow):
                     method(message)
             else:
                 self.toast_manager.show_toast(
-                    message, notification_type.value, duration or 3000
+                    message, notification_type.value, duration
                 )
 
     def on_notification_added(self, notification: Notification) -> None:

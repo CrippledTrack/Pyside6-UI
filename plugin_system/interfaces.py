@@ -277,15 +277,17 @@ class ISettingsService(Protocol):
         ...
 
     def save_toast_settings(self, enabled: bool, duration: int) -> None:
-        """Save toast notification settings."""
+        """Save toast notification settings (*duration* in milliseconds)."""
         ...
 
     def get_toast_notifications_enabled(self) -> bool:
-        """Get toast notifications enabled setting."""
+        """Whether toasts are shown. When False the Qt shell hides toasts but
+        still records them in notification history."""
         ...
 
     def get_toast_duration(self) -> int:
-        """Get toast duration setting."""
+        """Default toast on-screen time in milliseconds, used when a caller
+        passes no explicit duration (warnings/errors keep a longer floor)."""
         ...
 
     def save_new_ui_enabled(self, enabled: bool) -> None:
