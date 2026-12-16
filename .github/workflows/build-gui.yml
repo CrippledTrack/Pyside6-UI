@@ -63,6 +63,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # QtGui loads these libraries at import time, even with the offscreen platform.
+      - name: Install Linux Qt runtime dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0
       - run: python -m pip install -c GUI/requirements-release.txt pytest -r GUI/requirements.txt
       - name: Run headless GUI tests
         env:
